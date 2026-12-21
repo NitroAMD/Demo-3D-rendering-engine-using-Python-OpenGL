@@ -1,0 +1,21 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Rendered production artifacts & example outputs
+output/
+*.mp4
+*.h264
+*.wav
+*.png
+!docs/*.png
+!docs/*.jpg
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
