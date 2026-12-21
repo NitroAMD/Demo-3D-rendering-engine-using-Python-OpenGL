@@ -52,7 +52,15 @@ def _load_first_cdll(names: list[str]) -> ctypes.CDLL | None:
 
 
 class LinuxEGLContext:
-    """Headless OpenGL 4.6 Core Profile via EGL (`libEGL.so.1`) using pure ctypes."""
+    """
+    Headless OpenGL 4.6 Core Profile via EGL (`libEGL.so.1`) using pure ctypes.
+
+    Display discovery order (designed to work cleanly over SSH with no X11):
+      1. `EGL_EXT_platform_device` (`eglQueryDevicesEXT` + `eglGetPlatformDisplayEXT`)
+         — binds directly to NVIDIA/AMD/Intel DRM render nodes without X11/Wayland!
+      2. `EGL_PLATFORM_SURFACELESS_MESA` (`0x31DD`) via `eglGetPlatformDisplay`
+      3. `eglGetDisplay(EGL_DEFAULT_DISPLAY)` (active X11/Wayland session fallback)
+    """
 
     EGL_DEFAULT_DISPLAY = None
     EGL_NO_DISPLAY = 0
@@ -75,6 +83,8 @@ class LinuxEGLContext:
     EGL_CONTEXT_MINOR_VERSION = 0x30FB
     EGL_CONTEXT_OPENGL_PROFILE_MASK = 0x30FD
     EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT = 0x00000001
+    EGL_PLATFORM_DEVICE_EXT = 0x313F
+    EGL_PLATFORM_SURFACELESS_MESA = 0x31DD
 
     def __init__(self, major: int = 4, minor: int = 6) -> None:
         self.major = major
@@ -88,6 +98,70 @@ class LinuxEGLContext:
         self._surface = None
         self._ctx = None
         self.info: PosixGPUInfo | None = None
+
+    def _try_init_display(self, dpy) -> bool:
+        if not dpy:
+            return False
+        maj, min_ = ctypes.c_int(0), ctypes.c_int(0)
+        if self._egl.eglInitialize(dpy, ctypes.byref(maj), ctypes.byref(min_)):
+            self._display = dpy
+            return True
+        return False
+
+    def _acquire_display(self) -> None:
+        egl = self._egl
+        egl.eglGetProcAddress.argtypes = [ctypes.c_char_p]
+        egl.eglGetProcAddress.restype = ctypes.c_void_p
+
+        # Strategy 1: Enumerate physical/virtual GPU devices via EGL_EXT_platform_device
+        qdev_addr = egl.eglGetProcAddress(b"eglQueryDevicesEXT")
+        gpdisp_addr = egl.eglGetProcAddress(b"eglGetPlatformDisplayEXT")
+        if qdev_addr and gpdisp_addr:
+            eglQueryDevicesEXT = ctypes.CFUNCTYPE(
+                ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_int)
+            )(qdev_addr)
+            eglGetPlatformDisplayEXT = ctypes.CFUNCTYPE(
+                ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
+            )(gpdisp_addr)
+
+            max_devs = 16
+            devs = (ctypes.c_void_p * max_devs)()
+            num_devs = ctypes.c_int(0)
+            if eglQueryDevicesEXT(max_devs, devs, ctypes.byref(num_devs)) and num_devs.value > 0:
+                for i in range(num_devs.value):
+                    dpy = eglGetPlatformDisplayEXT(self.EGL_PLATFORM_DEVICE_EXT, devs[i], None)
+                    if self._try_init_display(dpy):
+                        return
+
+        # Strategy 2: Mesa headless surfaceless platform (EGL 1.5 / EGL_MESA_platform_surfaceless)
+        if hasattr(egl, "eglGetPlatformDisplay"):
+            egl.eglGetPlatformDisplay.argtypes = [
+                ctypes.c_uint,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_ssize_t),
+            ]
+            egl.eglGetPlatformDisplay.restype = ctypes.c_void_p
+            dpy = egl.eglGetPlatformDisplay(self.EGL_PLATFORM_SURFACELESS_MESA, None, None)
+            if self._try_init_display(dpy):
+                return
+        elif gpdisp_addr:
+            eglGetPlatformDisplayEXT = ctypes.CFUNCTYPE(
+                ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
+            )(gpdisp_addr)
+            dpy = eglGetPlatformDisplayEXT(self.EGL_PLATFORM_SURFACELESS_MESA, None, None)
+            if self._try_init_display(dpy):
+                return
+
+        # Strategy 3: Standard default display (active X11/Wayland session)
+        dpy = egl.eglGetDisplay(self.EGL_DEFAULT_DISPLAY)
+        if self._try_init_display(dpy):
+            return
+
+        raise RuntimeError(
+            "eglInitialize failed across device, surfaceless, and default EGL displays. "
+            "Check GPU render-node permissions (e.g. `groups` includes `render`/`video`) "
+            "or try `LIBGL_ALWAYS_SOFTWARE=1`."
+        )
 
     def create(self) -> "LinuxEGLContext":
         egl = self._egl
@@ -117,14 +191,12 @@ class LinuxEGLContext:
         egl.eglMakeCurrent.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
         egl.eglMakeCurrent.restype = ctypes.c_uint
 
-        self._display = egl.eglGetDisplay(self.EGL_DEFAULT_DISPLAY)
-        if not self._display:
-            raise RuntimeError("eglGetDisplay returned EGL_NO_DISPLAY")
+        self._acquire_display()
 
-        maj, min_ = ctypes.c_int(0), ctypes.c_int(0)
-        if not egl.eglInitialize(self._display, ctypes.byref(maj), ctypes.byref(min_)):
-            raise RuntimeError("eglInitialize failed")
+        if not egl.eglBindAPI(self.EGL_OPENGL_API):
+            raise RuntimeError("eglBindAPI(EGL_OPENGL_API) failed")
 
+        # Prefer a pbuffer config, falling back to configless/surfaceless if unsupported
         cfg_attribs = (ctypes.c_int * 15)(
             self.EGL_SURFACE_TYPE, self.EGL_PBUFFER_BIT,
             self.EGL_RED_SIZE, 8,
@@ -137,14 +209,22 @@ class LinuxEGLContext:
         )
         config = ctypes.c_void_p()
         num_cfg = ctypes.c_int(0)
-        if not egl.eglChooseConfig(self._display, cfg_attribs, ctypes.byref(config), 1, ctypes.byref(num_cfg)) or num_cfg.value < 1:
-            raise RuntimeError("eglChooseConfig found no OpenGL pbuffer config")
+        has_cfg = bool(
+            egl.eglChooseConfig(self._display, cfg_attribs, ctypes.byref(config), 1, ctypes.byref(num_cfg))
+            and num_cfg.value >= 1
+        )
+        if not has_cfg:
+            # Retry without EGL_PBUFFER_BIT for surfaceless EGL drivers
+            cfg_min = (ctypes.c_int * 5)(self.EGL_RENDERABLE_TYPE, self.EGL_OPENGL_BIT, self.EGL_NONE, 0, 0)
+            has_cfg = bool(
+                egl.eglChooseConfig(self._display, cfg_min, ctypes.byref(config), 1, ctypes.byref(num_cfg))
+                and num_cfg.value >= 1
+            )
 
-        if not egl.eglBindAPI(self.EGL_OPENGL_API):
-            raise RuntimeError("eglBindAPI(EGL_OPENGL_API) failed")
-
-        pb_attribs = (ctypes.c_int * 5)(self.EGL_WIDTH, 64, self.EGL_HEIGHT, 64, self.EGL_NONE)
-        self._surface = egl.eglCreatePbufferSurface(self._display, config, pb_attribs)
+        self._surface = None
+        if has_cfg:
+            pb_attribs = (ctypes.c_int * 5)(self.EGL_WIDTH, 64, self.EGL_HEIGHT, 64, self.EGL_NONE)
+            self._surface = egl.eglCreatePbufferSurface(self._display, config, pb_attribs)
 
         ctx_attribs = (ctypes.c_int * 7)(
             self.EGL_CONTEXT_MAJOR_VERSION, self.major,
@@ -152,16 +232,22 @@ class LinuxEGLContext:
             self.EGL_CONTEXT_OPENGL_PROFILE_MASK, self.EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
             self.EGL_NONE,
         )
-        self._ctx = egl.eglCreateContext(self._display, config, None, ctx_attribs)
+        cfg_arg = config if has_cfg else None
+        self._ctx = egl.eglCreateContext(self._display, cfg_arg, None, ctx_attribs)
         if not self._ctx:
-            # Fallback to OpenGL 4.1 Core if driver does not support 4.6
             ctx_attribs[1], ctx_attribs[3] = 4, 1
-            self._ctx = egl.eglCreateContext(self._display, config, None, ctx_attribs)
+            self._ctx = egl.eglCreateContext(self._display, cfg_arg, None, ctx_attribs)
         if not self._ctx:
             raise RuntimeError("eglCreateContext failed")
 
+        # Try making current with pbuffer surface, or EGL_NO_SURFACE (surfaceless)
         if not egl.eglMakeCurrent(self._display, self._surface, self._surface, self._ctx):
-            raise RuntimeError("eglMakeCurrent failed")
+            if self._surface:
+                egl.eglDestroySurface.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                egl.eglDestroySurface(self._display, self._surface)
+                self._surface = None
+            if not egl.eglMakeCurrent(self._display, None, None, self._ctx):
+                raise RuntimeError("eglMakeCurrent failed")
 
         self.info = _query_posix_gpu_info(self._gl)
         return self

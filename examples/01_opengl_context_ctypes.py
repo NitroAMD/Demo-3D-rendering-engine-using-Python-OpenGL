@@ -20,7 +20,8 @@ from coruscant.gl.gl46 import GL_MAJOR_VERSION, GL_MAX_SAMPLES, GL_MAX_TEXTURE_S
 
 
 def main() -> None:
-    print("=== Example 01: Native Win32 + WGL OpenGL 4.6 via ctypes ===")
+    backend = {"win32": "Win32 + WGL", "darwin": "macOS CGL"}.get(sys.platform, "Linux EGL")
+    print(f"=== Example 01: Native {backend} OpenGL 4.6 via ctypes ===")
     with GLContext(major=4, minor=6, title="Example01_OpenGL46") as ctx:
         gl = GL46()
         info = ctx.info
