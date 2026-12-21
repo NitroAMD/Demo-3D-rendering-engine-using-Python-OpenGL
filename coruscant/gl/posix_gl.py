@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import os
 import sys
 from dataclasses import dataclass
 
@@ -86,6 +87,7 @@ class LinuxEGLContext:
     EGL_CONTEXT_MINOR_VERSION = 0x30FB
     EGL_CONTEXT_OPENGL_PROFILE_MASK = 0x30FD
     EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT = 0x00000001
+    EGL_EXTENSIONS = 0x3055
     EGL_PLATFORM_DEVICE_EXT = 0x313F
     EGL_PLATFORM_SURFACELESS_MESA = 0x31DD
 
@@ -116,9 +118,14 @@ class LinuxEGLContext:
         egl.eglGetProcAddress.argtypes = [ctypes.c_char_p]
         egl.eglGetProcAddress.restype = ctypes.c_void_p
 
-        # Strategy 1: Enumerate physical/virtual GPU devices via EGL_EXT_platform_device
+        # Strategy 1: Enumerate GPU devices via EGL_EXT_platform_device.
+        # Sort hardware GPUs (NVIDIA CUDA/EGL first, then AMD/Intel DRM) strictly
+        # ahead of Mesa software devices (`EGL_MESA_device_software` / llvmpipe)
+        # unless the user explicitly requested `LIBGL_ALWAYS_SOFTWARE=1`.
+        force_sw = os.environ.get("LIBGL_ALWAYS_SOFTWARE") == "1"
         qdev_addr = egl.eglGetProcAddress(b"eglQueryDevicesEXT")
         gpdisp_addr = egl.eglGetProcAddress(b"eglGetPlatformDisplayEXT")
+        qstr_addr = egl.eglGetProcAddress(b"eglQueryDeviceStringEXT")
         if qdev_addr and gpdisp_addr:
             eglQueryDevicesEXT = ctypes.CFUNCTYPE(
                 ctypes.c_uint, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_int)
@@ -126,13 +133,39 @@ class LinuxEGLContext:
             eglGetPlatformDisplayEXT = ctypes.CFUNCTYPE(
                 ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
             )(gpdisp_addr)
+            eglQueryDeviceStringEXT = (
+                ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int)(qstr_addr)
+                if qstr_addr
+                else None
+            )
 
             max_devs = 16
             devs = (ctypes.c_void_p * max_devs)()
             num_devs = ctypes.c_int(0)
             if eglQueryDevicesEXT(max_devs, devs, ctypes.byref(num_devs)) and num_devs.value > 0:
+                ranked: list[tuple[int, int, ctypes.c_void_p]] = []
                 for i in range(num_devs.value):
-                    dpy = eglGetPlatformDisplayEXT(self.EGL_PLATFORM_DEVICE_EXT, devs[i], None)
+                    ext_str = ""
+                    if eglQueryDeviceStringEXT is not None:
+                        raw = eglQueryDeviceStringEXT(devs[i], self.EGL_EXTENSIONS)
+                        if raw:
+                            ext_str = raw.decode("utf-8", errors="replace")
+                    is_sw = "EGL_MESA_device_software" in ext_str
+                    is_nv = "EGL_NV_device_cuda" in ext_str
+                    if force_sw:
+                        prio = 0 if is_sw else 2
+                    else:
+                        if is_nv:
+                            prio = 0  # Proprietary NVIDIA hardware GPU first
+                        elif not is_sw:
+                            prio = 1  # AMD / Intel hardware DRM GPU next
+                        else:
+                            prio = 2  # Mesa llvmpipe software fallback last
+                    ranked.append((prio, i, devs[i]))
+
+                ranked.sort(key=lambda item: (item[0], item[1]))
+                for _, _, dev in ranked:
+                    dpy = eglGetPlatformDisplayEXT(self.EGL_PLATFORM_DEVICE_EXT, dev, None)
                     if self._try_init_display(dpy):
                         return
 
