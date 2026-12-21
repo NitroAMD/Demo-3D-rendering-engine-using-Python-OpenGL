@@ -38,6 +38,35 @@ class PosixGPUInfo:
     glsl_version: str
 
 
+# Prefer OS system GLVND libraries before bare sonames so Linuxbrew/Conda
+# Python builds don't shadow the system NVIDIA/AMD GLVND EGL driver with
+# a Mesa-only software `libEGL.so.1`!
+_LINUX_EGL_CANDIDATES = [
+    "/usr/lib/x86_64-linux-gnu/libEGL.so.1",
+    "/lib/x86_64-linux-gnu/libEGL.so.1",
+    "/usr/lib/aarch64-linux-gnu/libEGL.so.1",
+    "/usr/lib64/libEGL.so.1",
+    "/usr/lib/libEGL.so.1",
+    "libEGL.so.1",
+    "libEGL.so",
+    "EGL",
+]
+_LINUX_GL_CANDIDATES = [
+    "/usr/lib/x86_64-linux-gnu/libOpenGL.so.0",
+    "/lib/x86_64-linux-gnu/libOpenGL.so.0",
+    "/usr/lib/aarch64-linux-gnu/libOpenGL.so.0",
+    "/usr/lib64/libOpenGL.so.0",
+    "/usr/lib/libOpenGL.so.0",
+    "/usr/lib/x86_64-linux-gnu/libGL.so.1",
+    "/lib/x86_64-linux-gnu/libGL.so.1",
+    "/usr/lib64/libGL.so.1",
+    "libOpenGL.so.0",
+    "libGL.so.1",
+    "libGL.so",
+    "GL",
+]
+
+
 def _load_first_cdll(names: list[str]) -> ctypes.CDLL | None:
     # RTLD_GLOBAL ensures libEGL and libOpenGL/libGL share the exact same
     # GLVND libGLdispatch TLS dispatch table on Linux!
@@ -94,8 +123,8 @@ class LinuxEGLContext:
     def __init__(self, major: int = 4, minor: int = 6) -> None:
         self.major = major
         self.minor = minor
-        self._egl = _load_first_cdll(["libEGL.so.1", "libEGL.so", "EGL"])
-        self._gl = _load_first_cdll(["libOpenGL.so.0", "libGL.so.1", "libGL.so", "GL"])
+        self._egl = _load_first_cdll(_LINUX_EGL_CANDIDATES)
+        self._gl = _load_first_cdll(_LINUX_GL_CANDIDATES)
         if not self._egl or not self._gl:
             raise RuntimeError("libEGL.so.1 or libGL.so.1 not found")
 
@@ -425,8 +454,8 @@ def get_posix_gl_libs():
             raise RuntimeError("Could not load macOS OpenGL.framework")
         return gl_lib, None
 
-    gl_lib = _load_first_cdll(["libOpenGL.so.0", "libGL.so.1", "libGL.so", "GL"])
-    egl_lib = _load_first_cdll(["libEGL.so.1", "libEGL.so", "EGL"])
+    gl_lib = _load_first_cdll(_LINUX_GL_CANDIDATES)
+    egl_lib = _load_first_cdll(_LINUX_EGL_CANDIDATES)
     if not gl_lib:
         raise RuntimeError("Could not load libGL.so.1 / libOpenGL.so.0")
 
