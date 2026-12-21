@@ -1,8 +1,22 @@
 # Coruscant — Procedural 3D Rendering Engine & Audio Synthesizer (Educational Repo)
 
-A complete, runnable educational implementation of a **custom 3D sci-fi city rendering engine and procedural soundtrack synthesizer** built from scratch using **Python, NumPy, OpenGL 4.6, GLSL 4.60, ctypes, Pillow, libx264, FFmpeg native libraries (from OBS Studio), and PowerShell**.
+A complete, runnable educational implementation of a **custom 3D sci-fi city rendering engine and procedural soundtrack synthesizer** built from scratch using **Python, NumPy, OpenGL 4.6, GLSL 4.60, ctypes, Pillow, libx264, FFmpeg native libraries (from OBS Studio), and PowerShell / Bash**.
 
 No AI video generators, no stock footage, no Blender, no game engine, no PyOpenGL/GLFW, and no downloaded audio samples—every skyscraper, dome, skybridge, spaceship, shader pixel, camera trajectory, and musical note is generated purely from mathematics and code.
+
+> [!TIP]
+> ### Start Here: Illustrated 5-Page Comic Guide
+> New to 3D rendering, triangles, GLSL shaders, or procedural cities? Read the illustrated companion comic first — click the preview below to open **[How Math Builds a 3D City in One Second (PDF)](docs/How_Math_Builds_a_3D_City_in_One_Second.pdf)** directly in GitHub:
+
+[![How Math Builds a 3D City in One Second — Click to read the 5-page comic PDF](docs/comic_cover.jpg)](docs/How_Math_Builds_a_3D_City_in_One_Second.pdf)
+
+<p align="center">
+  <strong><a href="docs/How_Math_Builds_a_3D_City_in_One_Second.pdf">📖 Open the Full 5-Page Comic PDF (How Math Builds a 3D City in One Second)</a></strong>
+</p>
+
+---
+
+### Rendered Output Previews
 
 ![GLSL 4.60 Shader Progression — All 7 Cinematic Effects](docs/shaders_showcase.jpg)
 
