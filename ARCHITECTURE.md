@@ -40,7 +40,7 @@ coruscant/
 ## 2. Native OpenGL via Pure `ctypes` (Windows, Linux & macOS)
 
 - **Windows (`coruscant/gl/win32_wgl.py`)**: `opengl32.dll` only exposes OpenGL 1.1 symbols directly. To unlock OpenGL 4.6 Core Profile on your AMD/NVIDIA/Intel GPU without GLFW or PyOpenGL, we register a hidden Win32 window (`user32.RegisterClassW`/`CreateWindowExW`), negotiate a 32-bit RGBA + 24-bit Depth pixel format (`gdi32`), bootstrap a legacy WGL context, query `wglCreateContextAttribsARB`, upgrade to OpenGL 4.6 Core Profile, and bind modern GL functions via `wglGetProcAddress`.
-- **Linux (`coruscant/gl/posix_gl.py`)**: Creates a headless **EGL** pbuffer surface (`libEGL.so.1` + `libOpenGL.so.0` / `libGL.so.1`) requesting OpenGL 4.6 Core Profile (falling back to 4.1 Core if needed) and loads extensions via `eglGetProcAddress` — works both on desktops and headless GPU servers.
+- **Linux (`coruscant/gl/posix_gl.py`)**: Loads the OS's system GLVND libraries (`libEGL.so.1` + `libOpenGL.so.0` / `libGL.so.1`) with `RTLD_GLOBAL` (avoiding Linuxbrew/Conda Mesa shadowing), enumerates GPU devices via `EGL_EXT_platform_device` (prioritizing NVIDIA `EGL_NV_device_cuda` and AMD/Intel hardware DRM GPUs ahead of Mesa `EGL_MESA_device_software` / `llvmpipe`, with `EGL_PLATFORM_SURFACELESS_MESA` fallback), creates a headless OpenGL 4.6 Core Profile context, and resolves GL entry points via `eglGetProcAddress` — works cleanly on desktops and headless SSH GPU servers.
 - **macOS (`coruscant/gl/posix_gl.py`)**: Uses Apple's native **CGL** (`OpenGL.framework`) to create an offscreen **OpenGL 4.1 Core Profile** context. `ShaderProgram` detects `< 4.6` and automatically adapts `#version 460 core` → `#version 410 core` at shader compile time.
 
 ---

@@ -86,6 +86,14 @@ In `coruscant/audio/dsp.py` and `coruscant/audio/soundtrack.py`, the entire 48 k
 
 ## Quick Start
 
+First, clone the repository:
+```bash
+git clone https://github.com/NitroAMD/Demo-3D-rendering-engine-using-Python-OpenGL.git
+cd Demo-3D-rendering-engine-using-Python-OpenGL
+```
+
+> **Virtual Environment:** Both `./scripts/setup.sh` and `.\scripts\setup.ps1` create `.venv/`, install `numpy` and `Pillow`, and run all scripts through `.venv` automatically — no manual `venv` activation is needed.
+
 ### Option A: Bash (Linux & macOS)
 
 #### 0. Prerequisites
@@ -101,10 +109,16 @@ In `coruscant/audio/dsp.py` and `coruscant/audio/soundtrack.py`, the entire 48 k
   ```bash
   brew install python@3.12 ffmpeg
   ```
-  > **Note on macOS**: Apple ships OpenGL **4.1 Core Profile** via `OpenGL.framework` (CGL). The engine automatically creates a native CGL context via `ctypes` and adapts `#version 460 core` shaders to `#version 410 core` at compile time.
-  > **Note on headless Linux**: `coruscant/gl/posix_gl.py` uses headless **EGL** pbuffers via `ctypes` (no X11 server required). On a machine without a hardware GPU, prefix commands with `LIBGL_ALWAYS_SOFTWARE=1` to use Mesa llvmpipe.
+- **Notes for Linux & macOS**:
+  - **Headless / SSH Linux GPUs**: `coruscant/gl/posix_gl.py` uses headless **EGL** via `ctypes` (no X11/Wayland server required), automatically preferring OS system GLVND libraries (`libEGL.so.1` / `libOpenGL.so.0`) and prioritizing hardware GPUs (NVIDIA / AMD / Intel) over Mesa `llvmpipe` — even when running under Linuxbrew or Conda Python.
+  - **Linux SSH GPU permissions**: If running over SSH and you see `failed to open /dev/dri/renderD128: Permission denied`, add your user to the `render` and `video` groups once and reconnect SSH:
+    ```bash
+    sudo usermod -aG render,video $USER
+    ```
+  - **Software fallback (no GPU)**: Prefix commands with `LIBGL_ALWAYS_SOFTWARE=1` to render via Mesa `llvmpipe`.
+  - **macOS**: Apple ships OpenGL **4.1 Core Profile** via `OpenGL.framework` (CGL). The engine automatically creates a native CGL context via `ctypes` and adapts `#version 460 core` shaders to `#version 410 core` at compile time.
 
-#### 1. Make the scripts executable and set up the environment
+#### 1. Set up the environment
 ```bash
 chmod +x scripts/*.sh
 ./scripts/setup.sh
@@ -136,6 +150,16 @@ Or run any single example directly:
 
 # Full 1920x816, 600-frame, 4x supersampled cinematic production
 ./scripts/render_movie.sh --preset production
+```
+
+#### 4. Pulling renders from a remote Linux machine (via `scp`)
+Run from your **local** machine (replacing `USER@HOST` and repo path as needed):
+```bash
+scp USER@HOST:~/Demo-3D-rendering-engine-using-Python-OpenGL/output/production/coruscant_production.mp4 ./
+```
+Or in Windows PowerShell to copy directly to your Desktop:
+```powershell
+scp USER@HOST:~/Demo-3D-rendering-engine-using-Python-OpenGL/output/production/coruscant_production.mp4 "$env:USERPROFILE\Desktop\"
 ```
 
 ---
