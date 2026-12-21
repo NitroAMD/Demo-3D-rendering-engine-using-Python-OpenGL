@@ -38,14 +38,17 @@ class PosixGPUInfo:
 
 
 def _load_first_cdll(names: list[str]) -> ctypes.CDLL | None:
+    # RTLD_GLOBAL ensures libEGL and libOpenGL/libGL share the exact same
+    # GLVND libGLdispatch TLS dispatch table on Linux!
+    mode = getattr(ctypes, "RTLD_GLOBAL", 0)
     for name in names:
         try:
-            return ctypes.CDLL(name)
+            return ctypes.CDLL(name, mode=mode)
         except OSError:
             found = ctypes.util.find_library(name)
             if found:
                 try:
-                    return ctypes.CDLL(found)
+                    return ctypes.CDLL(found, mode=mode)
                 except OSError:
                     pass
     return None
@@ -249,7 +252,15 @@ class LinuxEGLContext:
             if not egl.eglMakeCurrent(self._display, None, None, self._ctx):
                 raise RuntimeError("eglMakeCurrent failed")
 
-        self.info = _query_posix_gpu_info(self._gl)
+        # Query GPU info via eglGetProcAddress first (guaranteed active EGL dispatch table)
+        self.info = _query_posix_gpu_info(self._gl, egl_lib=self._egl)
+        if self.info.gl_version == "Unknown":
+            raise RuntimeError(
+                "EGL context became current, but glGetString(GL_VERSION) returned NULL. "
+                "If you saw '/dev/dri/renderD128: Permission denied', add your user to the "
+                "'render' and 'video' groups (`sudo usermod -aG render,video $USER` then reconnect SSH), "
+                "or run with `LIBGL_ALWAYS_SOFTWARE=1`."
+            )
         return self
 
     def destroy(self) -> None:
@@ -342,12 +353,21 @@ class MacOSCGLContext:
             self._ctx = ctypes.c_void_p()
 
 
-def _query_posix_gpu_info(gl_lib: ctypes.CDLL) -> PosixGPUInfo:
-    gl_lib.glGetString.argtypes = [ctypes.c_uint]
-    gl_lib.glGetString.restype = ctypes.c_char_p
+def _query_posix_gpu_info(gl_lib: ctypes.CDLL, egl_lib: ctypes.CDLL | None = None) -> PosixGPUInfo:
+    gl_get_string = None
+    if egl_lib is not None and hasattr(egl_lib, "eglGetProcAddress"):
+        egl_lib.eglGetProcAddress.argtypes = [ctypes.c_char_p]
+        egl_lib.eglGetProcAddress.restype = ctypes.c_void_p
+        addr = egl_lib.eglGetProcAddress(b"glGetString")
+        if addr:
+            gl_get_string = ctypes.CFUNCTYPE(ctypes.c_char_p, ctypes.c_uint)(addr)
+    if gl_get_string is None:
+        gl_lib.glGetString.argtypes = [ctypes.c_uint]
+        gl_lib.glGetString.restype = ctypes.c_char_p
+        gl_get_string = gl_lib.glGetString
 
     def _s(enum: int) -> str:
-        raw = gl_lib.glGetString(enum)
+        raw = gl_get_string(enum)
         return raw.decode("utf-8", errors="replace") if raw else "Unknown"
 
     return PosixGPUInfo(

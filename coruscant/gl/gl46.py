@@ -256,6 +256,11 @@ class GL46:
         )
 
     def _bind_legacy(self, name: str, restype, argtypes):
+        if not self._is_win32 and self._posix_get_proc is not None:
+            addr = self._posix_get_proc(name.encode("ascii"))
+            if addr:
+                proto = ctypes.CFUNCTYPE(restype, *argtypes)
+                return proto(addr)
         fn = getattr(self._opengl32, name)
         fn.restype = restype
         fn.argtypes = argtypes
@@ -271,13 +276,16 @@ class GL46:
             proto = ctypes.WINFUNCTYPE(restype, *argtypes)
             return proto(addr)
 
-        if hasattr(self._opengl32, name):
-            return self._bind_legacy(name, restype, argtypes)
         if self._posix_get_proc is not None:
             addr = self._posix_get_proc(name.encode("ascii"))
             if addr:
                 proto = ctypes.CFUNCTYPE(restype, *argtypes)
                 return proto(addr)
+        if hasattr(self._opengl32, name):
+            fn = getattr(self._opengl32, name)
+            fn.restype = restype
+            fn.argtypes = argtypes
+            return fn
         raise RuntimeError(f"Failed to load OpenGL entry point: {name}")
 
     def get_int(self, pname: int) -> int:
